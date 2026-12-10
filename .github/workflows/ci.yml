@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # This repo publishes the presets every other repo's dependency automation
+  # extends. A broken preset does not fail loudly — Renovate falls back and the
+  # repos extending it quietly stop getting updates — so an error here is
+  # silent, estate-wide. Hence a real check rather than review attention.
+  validate:
+    name: validate
+    runs-on: ubuntu-latest
+    # The validator version must track the version the MEND HOSTED BOT runs, not
+    # npm's latest. A validator AHEAD of the bot is the dangerous direction: it
+    # accepts config the bot then rejects, so CI goes green over a preset that
+    # fails in production. Behind is safe — anything it accepts, the bot accepts.
+    #
+    # It was once set from `npm view renovate` (44.48.1) while the bot was on
+    # 44.46.0, i.e. ahead.
+    #
+    # Read the current bot version from the base64 `renovate-debug` blob at the
+    # bottom of any OPEN Renovate PR body (`updatedInVer`). It must be an OPEN
+    # PR: the field freezes when a PR is merged, so this repo's own merged PRs
+    # report 44.39.0 and would be badly stale. The org's drift audit
+    # checks this automatically and flags the pin only when it goes ahead.
+    env:
+      RENOVATE_VERSION: "44.49.0" # Mend hosted bot as of 2026-08-30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # renovate declares engines.node ^24.11.0 and has moved its Node floor
+      # twice this year. npm's engine-strict defaults to false, so a drift would
+      # surface as a warning rather than a failure — pin the runtime instead.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26"
+
+      - name: Validate presets
+        run: |
+          set -euo pipefail
+          # Every root-level JSON is a preset here. Globbed, not listed: a
+          # hand-written list is how a new preset ships unvalidated.
+          shopt -s nullglob
+          files=(*.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::no preset files found — this check would pass vacuously"
+            exit 1
+          fi
+          echo "validating: ${files[*]}"
+          # --package renovate: the npm package literally named
+          #   `renovate-config-validator` is a PLACEHOLDER with no bin, so a
+          #   plain `npx renovate-config-validator` runs the stub and passes
+          #   vacuously.
+          # explicit paths: with no arguments the validator only checks STANDARD
+          #   config filenames, which would silently skip the two files that
+          #   actually matter.
+          # --no-global: given explicit paths the validator defaults to treating
+          #   them as GLOBAL self-hosted config. These are repo-level presets,
+          #   and the difference is not cosmetic — a preset carrying a
+          #   global-only option passes without this flag.
+          npx --yes --package "renovate@${RENOVATE_VERSION}" renovate-config-validator \
+            --strict --no-global "${files[@]}"
+
+      # A check that cannot fail is indistinguishable from no check. Prove the
+      # validator rejects a bad preset, and — by using a global-only option —
+      # that --no-global above is actually in effect.
+      - name: Prove the validator can fail
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          echo '{"autodiscover":true}' > "$tmp/broken.json"
+          if npx --yes --package "renovate@${RENOVATE_VERSION}" renovate-config-validator \
+               --strict --no-global "$tmp/broken.json" 2>/dev/null; then
+            echo "::error::validator accepted a global-only option in a repo preset — the check is not doing its job"
+            exit 1
+          fi
+          echo "ok: validator rejects a global-only option in repo-config mode"
+
+      # Schema validation cannot catch a config that is well-formed but
+      # semantically incomplete. See the script's docstring.
+      - name: Check ecosystem groups are coherent under vulnerabilityAlerts
+        run: python3 scripts/check-group-coherence.py
+
+      # The validator does not resolve `extends`, so a dangling reference to a
+      # preset in this repo validates clean. See the script's docstring.
+      - name: Check preset references resolve
+        run: python3 scripts/check-preset-references.py
+
+      - name: Prove the reference check can fail
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cp ./*.json README.md "$tmp/"
+          echo '{"extends":["local>FlowMatrix-AI/renovate-config:no-such-preset"]}' > "$tmp/bogus.json"
+          if python3 scripts/check-preset-references.py "$tmp" >/dev/null; then
+            echo "::error::reference check accepted a preset name with no file"
+            exit 1
+          fi
+          rm "$tmp/bogus.json" "$tmp/marketing-site.json"
+          if python3 scripts/check-preset-references.py "$tmp" >/dev/null; then
+            echo "::error::reference check accepted a deleted published preset"
+            exit 1
+          fi
+          echo "ok: reference check rejects a dangling reference and a deleted preset"
+
+  # Standardized org-wide required check (see require-ci-ok ruleset).
+  ok:
+    name: ok
+    needs: [validate]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all required jobs succeeded
+        run: |
+          results="${{ join(needs.*.result, ',') }}"
+          echo "needs results: $results"
+          case "$results" in
+            *failure*|*cancelled*) echo "::error::a required CI job did not succeed"; exit 1 ;;
+          esac
+          echo "ok"

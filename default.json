@@ -1,0 +1,276 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "FlowMatrix-AI org baseline - safe for all repo types",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "schedule": [
+    "before 7am on Monday"
+  ],
+  "timezone": "America/New_York",
+  "labels": [
+    "dependencies"
+  ],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 0,
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "osvVulnerabilityAlerts": true,
+  "constraints": {
+    "npm": "^12"
+  },
+  "npmrc": "@flowmatrix-ai:registry=https://npm.pkg.github.com\nallow-remote=all",
+  "lockFileMaintenance": {
+    "description": "Renovate's own default for this block is `schedule: [\"before 4am on monday\"]`, which is NARROWER than the org schedule above and is NOT overridden by it - a top-level schedule does not reach into an update-type block that ships its own. So lock file maintenance only ran when the hosted bot happened to reach a repo before 4am, and was skipped outright on the ~37% of runs that land later in the Monday window. Every one of the 5 scheduled lock-file-maintenance PRs the fleet has ever produced was created before 4am local; none after. This matters more than it looks: lock file maintenance is the ONLY mechanism here that can move a TRANSITIVE pin, so while it was skipped, transitive advisories had no remediation path at all - 12 open Dependabot alerts across 7 repos accumulated behind it, every one of them already satisfiable by the parent's existing range. Pin the schedule to the org window explicitly so it stops inheriting the narrower default.",
+    "enabled": true,
+    "automerge": true,
+    "schedule": [
+      "before 7am on Monday"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "description": "Renovate's built-in default for this block sets groupName: null, which OVERRIDES any groupName a packageRules entry would otherwise apply. A security update is therefore deliberately un-grouped - fine for a self-contained dependency, actively harmful for an ecosystem whose packages must move together. Re-establish grouping for those ecosystems here. The outer groupName stays null so unrelated security fixes are still not batched; schedule and minimumReleaseAge are pinned to Renovate's vulnerabilityAlerts defaults explicitly so a security fix is never held by the Monday schedule or the 3-day soak above. Rule of thumb: if packages are grouped because a partial update breaks the build, that grouping MUST be repeated here.",
+    "groupName": null,
+    "schedule": [],
+    "minimumReleaseAge": null,
+    "packageRules": [
+      {
+        "description": "Tailwind must move as a set under a security advisory too. @tailwindcss/postcss and @tailwindcss/vite each carry an EXACT `tailwindcss` dependency (4.3.3 depends on tailwindcss 4.3.3, not a range), so a lone `tailwindcss` bump desyncs the tree rather than upgrading it. Same shape as the astro rule below.",
+        "matchPackageNames": [
+          "tailwindcss",
+          "@tailwindcss/*"
+        ],
+        "groupName": "tailwind security"
+      },
+      {
+        "description": "Astro must move as a set under a security advisory too. On 2026-07/08 three repos took a lone `astro` 6->7 security bump with no @astrojs/* companions; the adapter peers a specific astro major, so all three failed on arrival and sat red for a month while six XSS advisories stayed open. Distinct group name from the routine `astro` group so a security remediation is never entangled with a pending routine major.",
+        "matchPackageNames": [
+          "astro",
+          "@astrojs/*"
+        ],
+        "groupName": "astro security"
+      },
+      {
+        "description": "Cloudflare must move as a set under a security advisory too -- wrangler peers @cloudflare/workers-types across a major boundary. Same shape as the astro and tailwind rules.",
+        "matchPackageNames": [
+          "wrangler",
+          "@cloudflare/*"
+        ],
+        "groupName": "cloudflare security"
+      },
+      {
+        "description": "The Stripe browser SDK and its React bindings must move as a set under a security advisory too: each react-stripe-js major peers exactly one stripe-js major. Same shape as the rules above.",
+        "matchPackageNames": [
+          "@stripe/stripe-js",
+          "@stripe/react-stripe-js"
+        ],
+        "groupName": "stripe browser sdk security"
+      }
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Surface tools pinned by GIT TAG inside a `run:` string in a workflow. Renovate has no manager for this shape, so such a pin is invisible: it does not appear under Detected Dependencies, nothing proposes an update, and the repo looks healthy while the pinned tool ages. Same class as a version pinned inside a `run:` string going unread. This is worse than an unpinned dependency, because the staleness is silent AND self-reinforcing: a workflow that reinstalls its own pinned tool on every run faithfully reproduces that tool's output, so any drift gate downstream of it keeps passing. Observed in the fleet: two repos sat three minor versions behind the tool they install - a span that included a security fix - and no automation surfaced it; a human found it while working on something else. Deliberately GENERIC. It matches the SHAPE (`uv tool install \"<name> @ git+https://[credentials@]github.com/<owner>/<repo>@vX.Y.Z\"`) and captures the owner/repo from the file being scanned, rather than naming any particular tool here. That keeps this preset - which is public - free of any specific repository, and means a future repo pinning a different tool the same way is covered with no change. The credentials segment is optional so a tokenless pin to a public repo matches too. Only three-part semver tags match; a pin to a branch or a bare ref is intentionally left alone, since there is no version for Renovate to compare against.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "uv tool install\\s+\"[a-zA-Z0-9._-]+\\s+@\\s+git\\+https://(?:[^@\"]*@)?github\\.com/(?<depName>[\\w.-]+/[\\w.-]+)@v(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Surface Terraform modules pinned by COMMIT SHA with the release tag in a trailing comment: `source = \"git::https://github.com/<owner>/<repo>.git//<path>?ref=<40-hex-sha>\" # vX.Y.Z`. That shape keeps a module source immutable (a tag can be moved, a commit cannot), but Renovate's built-in terraform manager only updates a git source whose `ref` is itself a version: with a SHA there is nothing to compare, so it extracts no dependency and the pin freezes silently at whatever was written by hand. The `# vX.Y.Z` comment convention is understood by the github-actions and dockerfile managers, not this one. Capturing the SHA as currentDigest and the comment as currentValue against github-tags makes Renovate propose the newer tag and rewrite BOTH in one edit, the SHA to that tag's commit and the comment to its name, so the pin stays immutable and readable. Deliberately GENERIC like the manager above: it matches the shape and takes owner/repo from the file being scanned, so this public preset names no repository. Only `.tf` files, only github.com git sources, only a full 40-character SHA followed by a three-part `vX.Y.Z` comment; a tag or branch ref is left to the built-in manager. github-tags resolves a private repository only where the Renovate app is installed on it.",
+      "managerFilePatterns": [
+        "/\\.tf$/"
+      ],
+      "matchStrings": [
+        "git::https://github\\.com/(?<depName>[\\w.-]+/[\\w.-]+?)(?:\\.git)?//[^?\"\\s]*\\?ref=(?<currentDigest>[a-f0-9]{40})\"\\s*#\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Route the PUBLIC @flowmatrix-ai packages at npmjs. Every other package in the scope (the eight checkout-*, site-generator) is GitHub-Packages-only and 404s on npmjs, which is why the scope-wide npmrc above stays pointed there. GitHub Packages answers 401 to an unauthenticated reader even for these, so a Renovate lookup without a token finds nothing and proposes no update - the failure mode is silence, not an error. Verified 2026-08-27 by unauthenticated GET: site-components/site-config/site-functions => 200 on npmjs; brand, site-generator and every checkout-* => 404; all thirteen => 401 on GitHub Packages. brand joined the npmjs side on 2026-08-31 - DO NOT MERGE THIS AHEAD OF THAT PUBLISH, or brand lookups 404 and Renovate silently stops offering brand updates fleet-wide. NOTE: registryUrls governs version LOOKUP only - it does NOT change the resolved URLs Renovate writes into a regenerated lockfile. That is the npmrc's job, which is why migrated sites extend the site-npmjs preset instead. First in the list so it only sets a registry and leaves the automerge rules below to decide merging.",
+      "matchPackageNames": [
+        "@flowmatrix-ai/brand",
+        "@flowmatrix-ai/site-components",
+        "@flowmatrix-ai/site-config",
+        "@flowmatrix-ai/site-functions"
+      ],
+      "registryUrls": [
+        "https://registry.npmjs.org"
+      ]
+    },
+    {
+      "description": "Group the astro framework with its adapters and integrations across ALL update types, so a major lands as one coherent PR. The adapter peers a specific astro major (@astrojs/cloudflare 13 peers astro ^6, 14 peers astro ^7), so a partial bump leaves the set incompatible and the build fails - `Missing field moduleType` on the Cloudflare stack, a rolldown binding error elsewhere. marketing-site.json carries its own copy of this rule because it must also set automerge and must win over that preset's `npm non-major` group; this one exists so the 52 repos on the bare default preset are covered too. No automerge key here: default.json never automerges anything above a patch.",
+      "matchPackageNames": [
+        "astro",
+        "@astrojs/*"
+      ],
+      "groupName": "astro"
+    },
+    {
+      "description": "Group wrangler with the @cloudflare packages, and do NOT separate majors. wrangler declares a peer on @cloudflare/workers-types and crossed a workers-types MAJOR boundary inside its own MINOR range: 4.102.0 peers ^4.20260617.1, 4.125.0 peers ^5.20260820.1, 4.127.0 peers ^5.20260826.1. So the wrangler half of the move is non-major while the workers-types half is a major. separateMajorMinor defaults to true, so a groupName alone would still put them in two branches -- which is exactly what happened: one PR carried wrangler and left workers-types on 4.x, another carried workers-types and left wrangler behind, and both sat red for weeks. Neither was buildable: npm cannot resolve the peer conflict, so Renovate could not regenerate the lockfile either (renovate/artifacts \"Artifact file update failure\"), and CI reported a misleading `npm ci` EUSAGE lockfile mismatch. separateMajorMinor:false is the part that actually fixes it.",
+      "matchPackageNames": [
+        "wrangler",
+        "@cloudflare/*"
+      ],
+      "groupName": "cloudflare",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "Group the Stripe browser SDK with its React bindings, majors included. Each @stripe/react-stripe-js major peers exactly one @stripe/stripe-js major (6.x wants >=9.16.0 <10, 7.0.0 wants >=10 <11), so the two can only move together. As separate PRs neither resolves: Renovate's lockfile regeneration fails with ERESOLVE (renovate/artifacts) and CI's `npm ci` reports a lockfile mismatch. Observed 2026-10-05 to 10-23 on an org site, both PRs red for 18 days. separateMajorMinor:false for the same reason as the cloudflare rule. The stripe server SDK (`stripe`) is not in the set: it versions independently.",
+      "matchPackageNames": [
+        "@stripe/stripe-js",
+        "@stripe/react-stripe-js"
+      ],
+      "groupName": "stripe browser sdk",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "Group the Node.js runtime and the npm CLI into one `ci-tooling` PR per repo. Node already shares one branch across .nvmrc, setup-node, mise and engines.node (Renovate's branch topic is the dep name), but any rule that sets a groupName for a manager splits it. marketing-site.json's `npm non-major` group, for one, pulls engines.node out, so every site got two PRs for one Node release: `update node.js to >=24.21.0` inside npm non-major, and `update node.js to v24.21.0` for .nvmrc (seen 2026-09-14). This rule re-joins them. It matches the node-version and npm datasources only, so a Docker `node` image keeps its own PR. engines.npm stays disabled by the rule below, so npm only joins via packageManager. Tailwind is NOT in this group: it has its own set rules. No automerge key: the group automerges only if every update in it would have.",
+      "matchDatasources": [
+        "node-version",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "node",
+        "npm"
+      ],
+      "groupName": "ci-tooling"
+    },
+    {
+      "description": "Look checkov up on PyPI, not GitHub tags. Renovate's mise manager maps `checkov` to the github-tags datasource on bridgecrewio/checkov, and on the hosted bot that lookup fails with `Failed to look up github-tags package bridgecrewio/checkov: no-result` in some repos but not others. On 2026-09-28, three infrastructure repos (pins 3.3.7, 3.3.15 and 3.3.19) showed the warning, while two others on the same preset were offered 3.3.19. A failed lookup freezes the pin on a security scanner with no PR and no error outside the dashboard. checkov publishes every release to PyPI under the same version string (3.3.20 on both today), and the PyPI JSON API is a single request, not a paginated tag listing. overrideDatasource/overridePackageName reroute only this lookup.",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchDepNames": [
+        "checkov"
+      ],
+      "overrideDatasource": "pypi",
+      "overridePackageName": "checkov"
+    },
+    {
+      "description": "Rewrite Go import paths on a module major bump, and tidy go.sum. A Go major lives at a new module path (`.../v93`), so a bump that only edits go.mod adds the new `require` while every import still names the old major: the PR builds against the old version and changes nothing, or fails go.sum verification. Observed 2026-10-23 on a go-github v90 -> v93 PR, fixed by hand (imports moved, old require dropped, go.sum updated). gomodUpdateImportPaths does the import rewrite; gomodTidy drops the stale require and the go.sum lines it leaves behind.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "postUpdateOptions": [
+        "gomodUpdateImportPaths",
+        "gomodTidy"
+      ]
+    },
+    {
+      "description": "Conservative automerge: digest/pin updates for language + CI-action managers only. Terraform/Docker/custom (i.e. infra) are excluded so they stay manual. Gated by required ok + gitleaks checks.",
+      "matchManagers": [
+        "github-actions",
+        "npm",
+        "pep621",
+        "uv",
+        "cargo",
+        "gomod",
+        "pre-commit"
+      ],
+      "matchUpdateTypes": [
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "No release-age soak for digest and pin updates of FlowMatrix-AI's OWN repositories (the reusable workflows in FlowMatrix-AI/.github, mainly). minimumReleaseAge is a supply-chain cooldown against a compromised or yanked THIRD-PARTY release; a commit to one of our own repos gains nothing from it. It also deadlocked them. A digest of a branch ref (`@<sha> # main`) has no release to take a timestamp from, and Renovate's default minimumReleaseAgeBehaviour is timestamp-required, so it marks the update pending indefinitely. With internalChecksFilter strict, renovate/stability-days then never goes green. On 2026-09-28, six open `flowmatrix-ai/.github digest to fdd0291` PRs across the org's repos were pending on it 23 days after fdd0291 was committed, all other checks green. The regex matches the org's repos (FlowMatrix-AI/<repo>) and NOT the @flowmatrix-ai npm packages, which keep the soak. Majors, minors and patches of our own repos keep it too.",
+      "matchPackageNames": [
+        "/^flowmatrix-ai\\//i"
+      ],
+      "matchUpdateTypes": [
+        "digest",
+        "pinDigest",
+        "pin"
+      ],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Conservative automerge: stable (>=1.0.0) patch updates for language + CI-action managers only. Terraform/Docker/custom excluded; minors/majors stay manual.",
+      "matchManagers": [
+        "github-actions",
+        "npm",
+        "pep621",
+        "uv",
+        "cargo",
+        "gomod",
+        "pre-commit"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "matchCurrentVersion": "!/^0/",
+      "automerge": true
+    },
+    {
+      "description": "Automerge Node.js runtime PATCH updates wherever the version lives (.nvmrc, mise, setup-node, engines.node). The conservative patch rule above lists language and CI-action managers only, so the `nvm` and `mise` copies of a Node version never qualify; and because rule `ci-tooling` groups every copy into one PR, which automerges only if every member would, one .nvmrc line held the whole Node patch back. Observed 2026-11-14: ten repos sat on an unmerged Node 24.22.3 patch, a security release, behind green CI. Scoped by datasource and package name rather than by adding `mise`/`nvm` to the manager list, so Terraform, tflint and other mise-managed tools stay manual as that rule intends. Majors and minors are untouched.",
+      "matchDatasources": [
+        "node-version"
+      ],
+      "matchPackageNames": [
+        "node"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Hold TypeScript MAJOR behind Dependency-Dashboard approval instead of auto-opening a PR. TS7 (Go-native, GA 2026-07-08) is a native compiler that does not yet ship the programmatic API `astro check` loads, so `@astrojs/check` refuses it outright: \"The TypeScript module loaded (found 7.0.2) does not expose the programmatic API that `astro check` relies on ... run `astro check` with a TypeScript version that still provides it (6.x)\" (seen 2026-08-31). It is not only an Astro problem: one repo failed in the plain workspace typecheck with TS2591/TS2304 on the @types/node globals, and another died inside its own build with `TypeError: Cannot read properties of undefined (reading 'Cjs')`. So there are at least three independent blockers, and widening the @astrojs/check peer range will not be enough on its own. THIS RULE LIVED ONLY IN marketing-site.json UNTIL 2026-08-31, which meant every repo on the bare default preset kept opening a TS7 PR that cannot pass -- five of them in one Renovate run. Dashboard approval keeps the major VISIBLE and one-click (never silently dropped, as allowedVersions would), so it is not forgotten: tick the box to re-test once the ecosystem catches up. TS minor/patch still auto-flow.",
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Hold pnpm MAJOR behind Dependency-Dashboard approval. pnpm 12 writes a multi-document lockfile (it opens with `---` before `lockfileVersion: '9.0'`), and GitHub's dependency graph does not parse it: measured 2026-10-23 on an org repo already on pnpm 12, the lockfile resolves 608 packages and the dependency-graph SBOM lists 21. Dependabot alerts read that graph, so moving a repo to pnpm 12 silently ends its vulnerability alerting, with no error anywhere. The CI on a pnpm 12 PR is green, which is why this needs a rule rather than review. Dashboard approval keeps the major visible and one click away; re-test by ticking the box once a pnpm 12 repo's SBOM count matches its lockfile. pnpm minor/patch still flow.",
+      "matchPackageNames": [
+        "pnpm"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Hold Node.js MAJOR updates behind Dependency-Dashboard approval, the same treatment as the TypeScript and pnpm majors above. The fleet's Node major is a deliberate cross-repo decision: the generator that scaffolds the marketing sites targets one Node major and pins it in its own tests, and moving it is a documented multi-file change there, not something a per-repo bot PR can make on its own. Without this rule a new Node major opens a PR in every repo at once -- on 2026-11-13 fourteen repos had an open `update node.js to v26`. On the marketing sites those PRs can go green without proving much, because the shared build check pins its own Node version. Dashboard approval keeps the major VISIBLE and one click away, so it is taken deliberately when the fleet moves rather than silently dropped, as allowedVersions would. Minor and patch Node updates still flow through the ci-tooling group above. It matches two lookups of the same runtime: the node-version datasource (.nvmrc, mise, engines.node) and the github-releases lookup of actions/node-versions, which is how Renovate reads a pinned `node-version:` on actions/setup-node. Matching node-version alone let that copy through: on 2026-11-30 a repo with `node-version: 24` on setup-node got `update dependency node to v26` with this rule in place. A Docker `node` image (docker datasource) still keeps its own lifecycle.",
+      "matchDatasources": [
+        "node-version",
+        "github-releases"
+      ],
+      "matchPackageNames": [
+        "node",
+        "actions/node-versions"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Do not let Renovate manage engines.npm. Renovate proposes npm LATEST for that field (12.0.2 today), but npm ships bundled with node and no node ships one that far ahead -- node 24.19.0 ships npm 11.17.0 -- so the proposed engines pair is unsatisfiable. Where a repo enforces it the build dies outright (EBADENGINE on every job including Vercel, because that repo sets engine-strict=true deliberately -- npm <11.6 silently strips the `libc` field from package-lock.json). Where it is not enforced the incoherence is simply invisible: as of 2026-08-28 four repos declared npm >=12.0.2 and one >=11.19.0 on node that ships 11.17.0, all green. An npm floor is a policy pin about a known bug, so it is set by hand. engines.node is deliberately still managed -- only npm is held.",
+      "matchDepTypes": [
+        "engines"
+      ],
+      "matchPackageNames": [
+        "npm"
+      ],
+      "enabled": false
+    }
+  ]
+}

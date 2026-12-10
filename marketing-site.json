@@ -1,0 +1,96 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "FlowMatrix-AI marketing site fleet preset",
+  "extends": [
+    "local>FlowMatrix-AI/renovate-config"
+  ],
+  "rangeStrategy": "bump",
+  "lockFileMaintenance": {
+    "automerge": true
+  },
+  "packageRules": [
+    {
+      "description": "Group and automerge non-major npm updates",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "matchManagers": [
+        "npm"
+      ],
+      "groupName": "npm non-major",
+      "automerge": true
+    },
+    {
+      "description": "Group and automerge non-major GitHub Actions",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github-actions non-major",
+      "automerge": true
+    },
+    {
+      "description": "Carried here as well as in default.json for the same reason as the astro and cloudflare rules: this preset's `npm non-major` and `github-actions non-major` groups would otherwise claim engines.node and a setup-node `node-version`, splitting them from .nvmrc. Must come after both. See default.json.",
+      "matchDatasources": [
+        "node-version",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "node",
+        "npm"
+      ],
+      "groupName": "ci-tooling"
+    },
+    {
+      "description": "Group Tailwind packages together (all update types)",
+      "matchPackageNames": [
+        "tailwindcss",
+        "@tailwindcss/*"
+      ],
+      "groupName": "tailwind",
+      "automerge": true
+    },
+    {
+      "description": "Group the Astro framework + its adapters/integrations together across ALL update types, so a major (e.g. astro 6->7 with @astrojs/cloudflare 13->14 and @astrojs/preact 4->6) lands as ONE coherent PR. Renovate otherwise opens a separate PR per package for majors, and a partial bump leaves the set incompatible (the adapter peers a specific astro major) and fails the build with `Missing field moduleType`. Majors still do not automerge (the last rule guards that) - the grouped PR opens for review.",
+      "matchPackageNames": [
+        "astro",
+        "@astrojs/*"
+      ],
+      "groupName": "astro",
+      "automerge": true
+    },
+    {
+      "description": "Group wrangler with the @cloudflare packages and do not separate majors. Carried here as well as in default.json for the same reason the astro rule is: this preset groups all non-major npm updates as `npm non-major`, so without a later rule a wrangler MINOR would land in that group while the @cloudflare/workers-types MAJOR it requires landed separately -- which is precisely how two PRs in one site split. Majors still do not automerge (the last rule guards that).",
+      "matchPackageNames": [
+        "wrangler",
+        "@cloudflare/*"
+      ],
+      "groupName": "cloudflare",
+      "separateMajorMinor": false,
+      "automerge": true
+    },
+    {
+      "description": "Internal packages - minor/patch automerge. site-functions was excluded here until 2026-08-23 on the grounds that it is runtime-only and never executed by site CI, which left fleet-bump as its only carrier - and nothing ran fleet-bump, so a security fix sat undeployed on 9 of 10 sites for ten days. Two things make the exclusion unnecessary: `astro check` DOES typecheck functions/, so a type-breaking change fails the PR; and the fleet smoke now POSTs a honeypot-filled body to each deployed handler daily, so a bundle that ships broken is caught within a day rather than when a customer submits a form. Majors still stay manual via the last rule.",
+      "matchPackageNames": [
+        "@flowmatrix-ai/**"
+      ],
+      "groupName": "flowmatrix internal",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Safety guard: never automerge major updates (must stay last to override the group rules above)",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
+    }
+  ]
+}
